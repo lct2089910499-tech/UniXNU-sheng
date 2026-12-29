@@ -27,6 +27,11 @@ on:
         type: choice
         options: ["all", "8gb", "12gb", "16gb"]
         default: "all"
+      runner:
+        description: "GitHub-hosted macOS runner label"
+        type: choice
+        options: ["macos-26-intel", "macos-26", "macos-15-intel"]
+        default: "macos-26-intel"
       unixnu_ref:
         description: "UniXNU core ref (empty: match this branch if it exists on UniXNU/UniXNU, else main)"
         type: string
@@ -61,12 +66,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-${{ github.ref }}-${{ inputs.os }}-${{ inputs.page_size }}
-  cancel-in-progress: true
+  group: package-${{ github.ref }}-${{ inputs.os }}-${{ inputs.page_size }}-macos-26-intel
+  cancel-in-progress: false
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -193,9 +198,19 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          if [ "$(uname -m)" = "x86_64" ]; then
+            # Homebrew no longer builds Intel macOS bottles for unversioned LLVM.
+            # The macos-26-intel image already carries llvm@20, and lld@20 has
+            # a relocatable x86_64 bottle, so avoid a multi-hour LLVM source build.
+            brew install dtc lld@20 cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
+            LLVM_PREFIX=$(brew --prefix llvm@20)
+            LLD_PREFIX=$(brew --prefix lld@20)
+            [ -x "$LLVM_PREFIX/bin/clang" ] || { echo "preinstalled Homebrew llvm@20 is missing" >&2; exit 1; }
+          else
+            brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
+            LLVM_PREFIX=$(brew --prefix llvm)
+            LLD_PREFIX=$(brew --prefix lld)
+          fi
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
@@ -394,4 +409,49 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: dualboot-images/
+
+      # The upstream instructions build unixnu-root.img on a local Mac because
+      # tools/make_unixnu_root.py needs macOS image tools. These steps run the
+      # same script on the GitHub macOS runner, using the already checked-out
+      # and DualBooter-patched device tree, so the root image, root policies,
+      # seed and boot image all come from the same workflow run.
+      - name: set up Python for root storage
+        if: inputs.os == 'macos'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: build unixnu root image
+        if: inputs.os == 'macos'
+        env:
+          MACOS_PARTITION_GIB: ${{ inputs.macos_partition_gib }}
+        run: |
+          python3 tools/make_unixnu_root.py \
+            --unixnu UniXNU \
+            --device device \
+            --partition-gib "$MACOS_PARTITION_GIB" \
+            --output unixnu-root.img
+
+      - name: stage unixnu root image
+        if: inputs.os == 'macos'
+        run: |
+          mkdir -p root-artifacts
+          WORK_DIR="UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
+          cp "$WORK_DIR/userdata/userdata-root.json" root-artifacts/ 2>/dev/null || true
+          zstd -T0 -3 --sparse unixnu-root.img -o root-artifacts/unixnu-root.img.zst
+          rm -f unixnu-root.img
+          (cd root-artifacts && sha256sum unixnu-root.img.zst > SHA256SUMS)
+          ls -lh root-artifacts
+
+      - name: unixnu root image artifact
+        if: inputs.os == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unixnu-root-macos-16k-${{ inputs.macos_partition_gib }}gi
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: root-artifacts/
+
+
 
