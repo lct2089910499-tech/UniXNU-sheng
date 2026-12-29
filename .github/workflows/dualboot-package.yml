@@ -92,8 +92,8 @@ jobs:
               echo "main"
             fi
           }
-          UNIXNU_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_UNIXNU_REF")
-          NATIVEMETAL_REF=$(resolve_ref "UniXNU/NativeMetal" "")
+          UNIXNU_REF="$(echo 114d5fa7cfd0a8108a5c40e95dea0fd6c6aa1197)"
+          NATIVEMETAL_REF="$(echo 2ff51c48d99817a3ae586108388e8a3af4cd219b)"
           EFFECTIVE_PAGE="$PAGE_INPUT"
           case "$OS_INPUT" in
             macos)
@@ -130,20 +130,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
-        with:
-          repository: lihaoyun6/Sheng-XNU-DualBooter
-          ref: main
       - name: Check out latest UniXNU-sheng
         uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU-sheng
-          ref: main
+          ref: v1.1.2
           path: device
           submodules: recursive
       - uses: actions/checkout@v4
-        with:
-          repository: lihaoyun6/Sheng-XNU-DualBooter
-          ref: main
         with:
           repository: UniXNU/UniXNU
           ref: ${{ steps.refs.outputs.unixnu_ref }}
@@ -151,16 +145,10 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: lihaoyun6/Sheng-XNU-DualBooter
-          ref: main
-        with:
           repository: UniXNU/NativeMetal
           ref: ${{ steps.refs.outputs.nativemetal_ref }}
           path: NativeMetal
       - uses: actions/checkout@v4
-        with:
-          repository: lihaoyun6/Sheng-XNU-DualBooter
-          ref: main
         with:
           repository: UniXNU/uefi-sheng
           ref: f8cd5789f33614fabee0901fbb512b050efbaa58
@@ -406,3 +394,4 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: dualboot-images/
+
