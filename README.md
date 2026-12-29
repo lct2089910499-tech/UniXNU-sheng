@@ -1,151 +1,146 @@
-# UniXNU sheng
+# Sheng-XNU-DualBooter
+[中文](README_zh.md)
 
-[中文](README.zh-CN.md)
+HyperOS + UniXNU dual-boot boot selector for Xiaomi Pad 6S Pro (`sheng`, SM8550).
 
-Part of [UniXNU](https://github.com/UniXNU/UniXNU). Xiaomi Pad 6S Pro 12.4 (`sheng`, SM8550), based on [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common).
+![Sheng-XNU-DualBooter boot menu preview (HyperOS selected)](preview.jpg)
 
-Target: **macOS 27.3 (`26C5035r`)** (16K CPU / 4K GPU hybrid, `NativeMetal`).
-iPadOS (`27` / `26` / `17`) is unmaintained and untested recently.
+## 1. Partition the device
 
-## Status (macOS 27.3)
+Partitioning modifies `userdata` and the GPT; back up important data first.  
+You need a compatible TWRP (root ADB, able to decrypt and mount `/data`), Python 3.10+, and `adb`.  
+Run all commands below from the `Sheng-XNU-DualBooter` directory.
 
-| Feature | Status | Details |
-| --- | --- | --- |
-| CPU | ✅ Working | SM8550 8-core, 16K/4K hybrid, Edge, DVFS, DDR BCM, thermal |
-| GPU | ✅ Working | Adreno 740 (`NativeMetal`), DCVS, LLCC |
-| Internal Display | ✅ Working | 120 Hz dual-DSI, DPU 9.0 4-layer scanout, UBWC 4.0, HW VSync, backlight |
-| External Display | ✅ Working | USB-C DP Alt-Mode, DPU 9.0 UBWC 4.0, HW VSync, hotplug |
-| Video Decode | ✅ Working | `QcomIris` + VideoToolbox HW decode (H.264 / HEVC / VP9 / AV1) |
-| Storage | ✅ Working | Native UFS root, persistent APFS Data |
-| Touch | ✅ Working | Novatek SPI touch, palm rejection, wake recovery |
-| Keyboard & Input | ✅ Working | Pogo cover, trackpad, backlight, lid Hall, USB/BT keyboards & mice |
-| USB-C & OTG | ✅ Working | DWC3 Device + xHCI Host/OTG (drives, docks, hubs), UCSI, PS5169 |
-| Wi-Fi & Net | ✅ Working | WCN7850 2.4/5 GHz, AWDL, USB Ethernet |
-| AirDrop | ✅ Working | Everyone only |
-| Bluetooth | ✅ Working | WCN7850 HCI, audio & HID |
-| Audio & Mic | ✅ Working | 8-speaker Dolby/CS35L43 HAL, 4-mic SoundWire |
-| Battery & Charge | ✅ Working | Dual-gauge, PD/MiPPS, official thermal & bypass, pogo coordination |
-| Sleep & Wake | ✅ Working | Display standby, lid/power-button sleep & wake, core PSCI wait |
-| Ambient Light | ✅ Working | QMI/SNS ALS auto-brightness |
-| Touch ID | ✅ Working | Native Touch ID (FPC1020 + `NativeTouchID` / `sheng-biometricd`, auto TA extraction) |
-| Buttons & LED | ✅ Working | Power/volume keys, status LED |
-| Camera | ✅ Working | Virtual UVC 1.1 (`QcomCamera` via `cam=1`) |
-| Apple Services | ✅ Working | Apple ID / iCloud, Mac App Store, AirPlay, Apple Music |
+1. **Fork this project** to your GitHub account.
 
-### Checking internal display layers
+2. Open **Actions → build-f2fs-shrink → Run workflow** in your repository, download the `f2fs-shrink` artifact, and place the extracted `f2fs-shrink` file in the `Sheng-XNU-DualBooter` directory.
 
-On macOS 27.3 (`26C5035r`), take two snapshots with
-`sysctl -n kern.unixnu_disp_diag` during native video playback on the internal
-panel. Compare the `[dpu9 layers]` **latched** counters for 0 through 4 layers.
-Four layers are enabled by default (dedicated cursor in slot 3). The compositor can combine several windows into one surface.
+3. If `UniXNU` is not cloned yet, clone it in the `Sheng-XNU-DualBooter` directory:
 
-The `[dpu9 motion]` row counts successful submissions. `flip` updates addresses,
-`cursor` moves a pointer, `combined` moves the dedicated cursor and switches
-desktop buffers in one flush, `video` moves a video plane, and `full` programs
-the entire route. `split_crop` and `fallback` are subsets. A submission can
-still be waiting for the panel. Check the latched counters separately.
+	```sh
+	git clone --depth 1 https://github.com/UniXNU/UniXNU.git
+	```
 
-The `[dpu9 video]` row counts video submissions and transitions off video.
-After a flush, `done` requires the CTL bits to clear and both DSI links to
-advance. `wait_left` and `wait_right` count submissions that waited on one
-link. `catchup` counts cases where the slower link caught up while its peer
-stayed still. Check `superseded` when a stop replaces a pending flush.
+4. Boot into TWRP, decrypt and mount `/data`, keep MTP off, and confirm the device is visible to ADB:
 
-The sheng builder stages its own frontend for the pinned GopFramebuffer
-`9c23b508` on `26C5035r`. It verifies the two source files before patching
-build copies. When updating the pin, review the patch and both sets of
-hashes in `scripts/sheng_dpu9_frontend.py`. The iPadOS build keeps the
-shared frontend. Use `dpu-layers=1` for a single-layer comparison.
+	```sh
+	adb devices
+	adb shell 'umount /sdcard 2>/dev/null || true'
+	adb shell 'grep -E " /(data|sdcard) " /proc/mounts'
+	python3 UniXNU/scripts/dual_sys/partition.py inspect
+	```
 
-**Device retest pending.** With screen capture and mirroring off, play two
-distinct native videos side by side, then in picture-in-picture, and move the
-pointer. Compare the counters over each interval.
+	Make sure the mount output contains `/data` but not `/sdcard`.
 
-- `[planes in]` shows which slots received new surfaces and how many YUV
-  requests were accepted. An unchanged YUV count can mean the application
-  or compositor already combined the videos.
-- `[planes out] desktop_pair_cursor` increases only on a confirmed frame
-  with a panel-sized RGB layer, two distinct video backings and a small top
-  RGB plane on slot 3. `active=f yuv=6` is one possible layout. These masks
-  describe the last confirmed frame.
-- `[video store]` counts fenced CPU writeback for updated NV12 and P010
-  planes. Check for increases in `fail` or `stale` and watch `max_us` on
-  high-resolution video.
+5. Preview the partition layout (`--size-gib` must match the `macos_partition_gib` used for the boot image; `>=64`):
 
-On sheng, save a sample before and after each scene. Keep these files
-private. The first line contains a boot identifier.
+	```sh
+	python3 UniXNU/scripts/dual_sys/partition.py plan \
+	  --size-gib 128 \
+	  --helper ./f2fs-shrink \
+	  --output out/dual_sys/preview
+	```
 
-```sh
-(sysctl kern.bootsessionuuid && sysctl -n kern.unixnu_disp_diag) > before.txt
-# Exercise the scene, then run the second capture.
-(sysctl kern.bootsessionuuid && sysctl -n kern.unixnu_disp_diag) > after.txt
-```
+6. Apply the partition layout and enter the confirmation text shown on screen. Keep the device powered during the operation:
 
-On the host, run `python3 scripts/read-dpu9-frames.py before.txt after.txt`.
-Exit 0 requires increases in `latched4`, `four_dual` and `desktop_pair_cursor`.
-Exit 1 means the interval did not establish that combination. Exit 2 means
-the samples cannot be compared. Check `store_fail`, `stale` and the visible
-picture even when the counters confirm the layer combination.
+	```sh
+	python3 UniXNU/scripts/dual_sys/partition.py apply \
+	  --size-gib 128 \
+	  --helper ./f2fs-shrink \
+	  --output out/dual_sys/applied
+	```
 
-Run the host checks from this repository with the pinned companion
-checkouts in sibling directories. Pass `--gop` and `--kit` to the frontend
-check for other checkout locations.
+7. Reboot into TWRP, decrypt and mount `/data`, then verify the new layout:
 
-```sh
-python3 scripts/check-sheng-dpu9-frontend-host.py
-python3 scripts/check-dpu9-planar-host.py
-python3 scripts/check-plane-diag-host.py
-python3 scripts/check-dpu9-video-diag-host.py
-python3 scripts/check-vmm-hide-policy-host.py
-python3 scripts/check-sheng-dp-host.py
-```
+	```sh
+	adb reboot recovery
+	# After TWRP is ready, decrypt and mount /data
+	python3 UniXNU/scripts/dual_sys/partition.py verify \
+	  --plan out/dual_sys/applied/plan.json
+	```
 
-## Setup, CI Build, and Flashing
+After verification, reboot into HyperOS and confirm it starts normally before flashing the `unixnu` root image and dual-boot boot image.
 
-### 1. Fork and Select Release
+## 2. Build the boot image
 
-Fork [UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng). Run CI from the latest Release tag or `main`.
+1. Open **Actions → package-dualboot → Run workflow** in your repository.
+2. Fill in the parameters and click **Run workflow**:
+   - `macos_partition_gib`: size of the `unixnu` partition reserved for macOS, in GiB; minimum `64`, default `128`.
+   - `ram`: choose the memory variant, `all` (8gb / 12gb / 16gb) or a single variant.
+   - Leave the other options at their defaults.
+3. Wait for the workflow to finish, then download the artifact from this run's **Artifacts**:
+   - `dualboot-images-...`: dual-boot boot images, containing the corresponding `boot-dualboot-<ram>gb.img`.
+4. Put the device into Fastboot mode, then test and flash (choose the variant matching the device RAM; the examples use 12gb, replace the file for 8gb / 16gb):
 
-> **Note**: [configs/companion-pins.toml](configs/companion-pins.toml) pins `UniXNU`, `NativeMetal`, and `uefi-sheng` automatically, so leave `unixnu_ref` and `nativemetal_ref` empty.
+	```sh
+	# First test boot temporarily without writing any partition:
+	fastboot boot boot-dualboot-12gb.img
 
-### 2. Account, Seed, and Data Size
+	# After confirming it boots normally, you can flash it; first check the current slot:
+	fastboot getvar current-slot
 
-- **Username / Password**: Default admin is `unixnu` (auto-login, OOBE skipped). Set GitHub Secret `UNIXNU_LAB_PASSWORD` (defaults to `password`; change after login). Local builds accept `--user NAME:PASSWORD` in `make-macos-data-seed.py`.
-- **Seed (optional)**: Input `unique_chip_id` or Secret `UNIXNU_UNIQUE_CHIP_ID` (8 hex digits, default `00000001`). Fresh Data initialization (`aks-data-identity=2`) generates a unique AKS ID per device, while normal boots/upgrades default to `aks-data-identity=1` to preserve existing keychains and Apple ID logins; a custom seed also sets unique Wi-Fi/BT MACs.
-- **Data Size (`data_size_gib`)**: Default `210` GiB (`215` GiB on iPadOS 27). Set `data_size_gib` for dual-boot or partitions under 210 GiB (used when `init_data=true`).
+	# If it returns `current-slot: a`, run:
+	fastboot flash boot_a boot-dualboot-12gb.img
 
-### 3. Optional Proprietary Files
+	# If it returns `current-slot: b`, run:
+	fastboot flash boot_b boot-dualboot-12gb.img
 
-- **Apple Music FairPlay (optional)**: Works via `MusicBridge` (EME) out of the box. For native FairPlay, extract `libCoreFP.so`, `libFPDIFor3P.so`, `libCoreADI.so`, `libCoreLSKD.so`, and `libstoreapi.so` from an `arm64-v8a` Android Apple Music APK to `/private/var/db/unixnu-corefp/lib/` on the tablet and reload `org.unixnu.corefp-helper`.
+	# Reboot the device
+	fastboot reboot
+	```
 
-### 4. Official Apple IPSW and Root Image (First Install)
+## 3. Create the userdata image
 
-1. Download Apple's `UniversalMac_27.3_26C5035r_Restore.ipsw` (URL in `UniXNU/profiles/os/macos-27.3-26C5035r/profile.toml`).
-2. Partition per the [dual-system guide](https://unixnu.com/porting/dual-system-partition) (or dedicate `userdata`).
-3. Check out `UniXNU` at the commit pinned in `configs/companion-pins.toml` and build `userdata-root.img`:
+Requires Python 3.11+ and the `ipsw` tool (install it with `brew install blacktop/tap/ipsw`).
 
-```sh
-./unixnu build userdata -D ../UniXNU-sheng --os macos-27 --ipsw /path/to/UniversalMac_27.3_26C5035r_Restore.ipsw --dry-run
-./unixnu build userdata -D ../UniXNU-sheng --os macos-27 --ipsw /path/to/UniversalMac_27.3_26C5035r_Restore.ipsw
-```
+1. Prepare the matching IPSW (for example `UniversalMac_27.3_26C5035r_Restore.ipsw`).
 
-### 5. Run CI
+2. In the `Sheng-XNU-DualBooter` directory, prepare the official repositories:
 
-In your fork: **Actions -> `package` -> Run workflow**, pick the latest Release tag or `main`, leave `unixnu_ref` and `nativemetal_ref` empty (pinned automatically by `configs/companion-pins.toml`), and set `os=macos`, `page_size=16k`, `ram` (`8gb`/`12gb`/`16gb`/`all`), `init_data=true`, and `data_size_gib` if needed. Download `images-macos-16k-*` (and optionally back up `installation-seed-macos-16k`).
+	```sh
+	git clone --depth 1 https://github.com/UniXNU/UniXNU-sheng.git
+	```
 
-### 6. Flash (Match RAM SKU)
+3. Generate the root image (default `128 GiB`):
 
-```sh
-# First install: flash root image
-fastboot flash userdata out/sheng/macos-27.3-26C5035r/sheng_macos/userdata/userdata-root.img
-fastboot reboot bootloader
+	```sh
+	python3 tools/make_unixnu_root.py \
+	  --ipsw /path/to/UniversalMac_27.3_26C5035r_Restore.ipsw
+	```
 
-# Pick boot-8gb.img / boot-12gb.img / boot-16gb.img matching your RAM SKU
-fastboot boot boot-8gb.img
-# Or flash active slot (boot_a / boot_b)
-fastboot flash boot_a boot-8gb.img
-```
+	Or use the `--partition-gib` option to specify the size (must match the `macos_partition_gib` used when building the boot image):
 
-## Record and License
+	```sh
+	python3 tools/make_unixnu_root.py \
+	  --ipsw /path/to/UniversalMac_27.3_26C5035r_Restore.ipsw \
+	  --partition-gib 192
+	```
 
-See [porting.toml](porting.toml) for subsystem records. Licensed under [BSD-2-Clause-Patent](LICENSE).
+4. The generated `unixnu-root.img` is in the `Sheng-XNU-DualBooter` directory. Flash it to the device's `unixnu` partition:
+
+	```sh
+	fastboot flash unixnu unixnu-root.img
+	```
+
+## 4. Extract fingerprint firmware (Optional)
+
+To use the fingerprint sensor in macOS, you need the two security firmware files `keymint.mbn` and `fpcsheng.mbn`:
+
+1. Download and extract the official Xiaomi Pad 6S Pro fastboot ROM.  
+
+    > Any version, for example `sheng_images_OS3.0.306.0.WNXCNXM_16.0`
+
+2. `keymint.mbn` can be found directly in the `images` directory of the extracted firmware folder.
+3. Extract `fpcsheng.mbn` with the helper script:
+
+	```sh
+	python3 tools/extract_fpcsheng.py /path/to/images/NON-HLOS.bin
+	```
+
+	On success, `fpcsheng.mbn` will be extracted to the current directory.
+4. Copy both files to `/private/var/ngpu/firmware/qcom/sm8550/sheng/` on the macOS, then reboot the tablet.
+5. After rebooting, open the built-in `Xiaomi Fingerprint` app to enroll and manage fingerprints.
+
+---
+
+- **This repository has no affiliation with Xiaomi or Apple, and it does not contain any binary files from Xiaomi or Apple.**
