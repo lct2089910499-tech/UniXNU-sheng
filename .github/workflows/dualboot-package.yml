@@ -1,4 +1,5 @@
 name: package-dualboot
+# trigger 2026-12-31: workflow build for 84/64 12GB
 # Adapted from UniXNU/UniXNU-sheng .github/workflows/package.yml
 # (2026-12-23 main, commit 7ef60815836d540da312697b89712956094d2a77) with a
 # user-selected macOS unixnu partition size and DualBooter combined images.
